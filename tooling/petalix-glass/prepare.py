@@ -1,6 +1,7 @@
 """Install the guide port into the fully prepared Petalix owner-test source."""
 from pathlib import Path
 from shutil import copy2, rmtree
+import json
 import re
 import subprocess
 import sys
@@ -100,6 +101,11 @@ tasks.withType<Test>().configureEach {
     apply_home_sidebar(root)
     subprocess.run(["git", "apply", "--whitespace=error", str(HERE / "upstream-guide-refresh.patch")], cwd=root, check=True)
     subprocess.run(["git", "apply", "--whitespace=error", str(HERE / "imd-live-header.patch")], cwd=root, check=True)
+
+    logo_index = root / "app/src/main/assets/petalix/channel-logo-sources.json"
+    existing_logos = json.loads(logo_index.read_text())
+    local_logos = json.loads((HERE / "local-station-logos.json").read_text())
+    logo_index.write_text(json.dumps(existing_logos + local_logos, separators=(",", ":")) + "\n")
 
 if __name__ == "__main__":
     prepare(Path(sys.argv[1]).resolve())
