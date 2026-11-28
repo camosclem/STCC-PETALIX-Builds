@@ -1,0 +1,175 @@
+diff --git a/app/src/main/java/com/nuvio/tv/livetv/ui/LiveTvGuideScreen.kt b/app/src/main/java/com/nuvio/tv/livetv/ui/LiveTvGuideScreen.kt
+index e574417..b36cbe3 100644
+--- a/app/src/main/java/com/nuvio/tv/livetv/ui/LiveTvGuideScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/livetv/ui/LiveTvGuideScreen.kt
+@@ -766,7 +766,7 @@ private fun PetalixLiveSession(
+         // An explicit sports or recording handoff can start the player. A guide entry always opens the schedule.
+         if (homeCategoryRequested) return@LaunchedEffect
+         val target = viewModel.channelByKey(viewModel.playbackState.value.channelKey)
+-            ?: viewModel.resumeCandidate()?.also { viewModel.preview(it) }
++            ?: viewModel.resumeCandidate()
+             ?: return@LaunchedEffect
+         // Only change group when coming back from full screen, or when "Open on last group" is
+         // on. Then it's the group you watched in (a custom group stays a custom group), not
+@@ -872,7 +872,6 @@ private fun PetalixLiveSession(
+         viewModel.ensureChannelSchedule(channel.key)
+     }
+ 
+-    // Poster for the highlighted show in the info panel (what Nuvio's catalogs would show).
+     // While browsing the group list, the info panel stays on what's playing in the preview;
+     // it only follows the highlight when you're moving through the channels themselves.
+     val browsingGroups = groupsOpen && !gridFocused
+@@ -886,26 +885,6 @@ private fun PetalixLiveSession(
+     } else focusedBlock
+     // Browsing changes the program details, while the preview follows the player.
+     val showLivePreview = settings.showPreview && playback.channelKey != null
+-    val headerProgramKey = headerChannel?.key to headerBlock?.program?.startMs
+-    val headerPoster = if (showLivePreview) null else androidx.compose.runtime.key(headerProgramKey) { androidx.compose.runtime.produceState<String?>(initialValue = null, headerProgramKey, settings.showPosters, settings.showProgramDetails) {
+-        value = null
+-        if (!settings.showProgramDetails || !settings.showPosters) return@produceState
+-        // 24/7 channels with no real listings (no guide, or one long block named after the
+-        // channel): the show's poster, by the channel's name.
+-        val ch = headerChannel
+-        if (ch != null && com.nuvio.tv.livetv.data.LiveTvPosterResolver.isChannelFiller(ch, headerBlock?.program)) {
+-            delay(250)
+-            value = viewModel.channelPoster(ch, headerBlock?.program)
+-            return@produceState
+-        }
+-        val p = headerBlock?.program ?: return@produceState
+-        // The guide's own image for the show (if it has one) straight away; your addon's
+-        // poster replaces it when found.
+-        if (LiveTvRepository.isPlaceholderTitle(p.title)) return@produceState // channel logo
+-        value = p.icon
+-        delay(250) // don't look up every show while scrolling quickly
+-        viewModel.guideBackdrop(p.title, p, headerChannel)?.let { value = it }
+-    } }.value
+ 
+     fun ensureRowVisible(target: Int) {
+         scope.launch {
+@@ -1222,7 +1201,7 @@ private fun PetalixLiveSession(
+             PetalixGlassGuide(ui, channels, settings, programs, marks, playback.channelKey, now,
+                 windowStart, if (column == GuideColumn.CHANNEL) now else cursorMs, row, groupsOpen,
+                 listState, gridFocus, { gridFocused = it }, controls) { modifier ->
+-                PetalixGlassHero(headerChannel, headerBlock?.program, headerPoster, selectedGroupTitle,
++                PetalixGlassHero(headerChannel, headerBlock?.program, selectedGroupTitle,
+                     settings, now, showLivePreview, { previewBounds = it }, ::focusGroups, modifier)
+             }
+         } else if (!fullscreen) Column(
+@@ -1234,7 +1213,7 @@ private fun PetalixLiveSession(
+                 )
+         ) {
+             // Group editing keeps the remote inside the category list.
+-            if (!editingGroups) PetalixGlassHero(headerChannel, headerBlock?.program, headerPoster, selectedGroupTitle,
++            if (!editingGroups) PetalixGlassHero(headerChannel, headerBlock?.program, selectedGroupTitle,
+                 settings, now, showLivePreview, { previewBounds = it }, ::focusGroups,
+                 Modifier.height(if (settings.smallHeader) 110.dp else 145.dp))
+ 
+@@ -1868,9 +1847,7 @@ private fun PetalixLiveSession(
+         // Rounded corners for the preview. The video surface can't be clipped to a rounded
+         // shape on most TVs, so its four corners are painted over in exactly what's behind
+         // them (the background and the theme glow), which looks the same.
+-        if (cinematic && !fullscreen && pb != null && rb != null && pb.width > 1f) {
+-            Box(videoModifier.glassPreviewFade(pb, rb, guideStyle))
+-        } else if (!fullscreen && pb != null && rb != null && pb.width > 1f) {
++        if (!cinematic && !fullscreen && pb != null && rb != null && pb.width > 1f) {
+             val bg = NuvioTheme.colors.Background
+             val backdropResolved = resolveBackdrop(settings.guideBackdrop)
+             val accent = NuvioTheme.colors.Secondary
+diff --git a/app/src/main/java/com/nuvio/tv/livetv/ui/PetalixGlassSurface.kt b/app/src/main/java/com/nuvio/tv/livetv/ui/PetalixGlassSurface.kt
+index 45ce441..3f72d16 100644
+--- a/app/src/main/java/com/nuvio/tv/livetv/ui/PetalixGlassSurface.kt
++++ b/app/src/main/java/com/nuvio/tv/livetv/ui/PetalixGlassSurface.kt
+@@ -62,53 +62,37 @@ internal fun Modifier.glassPreviewFade(preview: Rect, root: Rect, style: String)
+ @Composable
+ @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+ internal fun PetalixGlassHero(
+-    channel: LiveChannel?, program: EpgProgram?, poster: String?, group: String,
++    channel: LiveChannel?, program: EpgProgram?, group: String,
+     settings: LiveTvSettings, now: Long, showLivePreview: Boolean,
+     onBounds: (Rect?) -> Unit, openCategories: () -> Unit, modifier: Modifier = Modifier,
+ ) {
+     val compact = settings.smallHeader
+     val hidden = remember(settings.guideInfoHidden) { BarPart.parse(settings.guideInfoHidden) }
+-    val details = if (settings.showProgramDetails && channel != null)
+-        key(channel.key, program?.startMs) { rememberShowDetails(channel.key, program) } else null
+-    val about = if (settings.showProgramDetails && channel != null)
+-        key(channel.key, program?.startMs) { rememberChannelAbout(channel, details) } else null
+     val name = channel?.let { petalixCleanChannelName(ViewingLabels.channel(it.name)).ifBlank { it.name } }.orEmpty()
+     val title = program?.title?.takeUnless { it == NO_GUIDE_TITLE }?.let { titleMarks(it).title }
+     BoxWithConstraints(modifier.fillMaxWidth().padding(end = 24.dp, top = 12.dp, bottom = 12.dp).clipToBounds()) {
+         if (showLivePreview) {
+-            Box(Modifier.align(Alignment.CenterEnd).widthIn(max = maxWidth * .48f).heightIn(max = maxHeight).aspectRatio(16f / 9f)
++            Box(Modifier.align(Alignment.CenterEnd).widthIn(max = maxWidth * .42f).heightIn(max = maxHeight).aspectRatio(16f / 9f)
+                 .onGloballyPositioned { onBounds(it.boundsInRoot()) })
+             DisposableEffect(Unit) { onDispose { onBounds(null) } }
+-        } else if (settings.showPosters && settings.showProgramDetails) {
+-            val candidates = listOfNotNull(about?.background, about?.landscapePoster, poster, details?.icon)
+-                .filter { it.isNotBlank() && it != channel?.logo && it !in channel?.guideLogoFallbacks.orEmpty() }
+-                .mapNotNull { petalixArtwork(it, 1280) }.distinct()
+-            key(channel?.key, program?.startMs, program?.title) { PetalixGuideProgramArt(candidates, channel, name, settings.showChannelLogos,
+-                Modifier.align(Alignment.CenterEnd).widthIn(max = maxWidth * .48f)
+-                    .heightIn(max = maxHeight).aspectRatio(16f / 9f)) }
+         }
+         if (settings.showProgramDetails && channel != null) {
+             val short = maxHeight < 166.dp || compact
+-            Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(.52f)
++            Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(if (showLivePreview) .58f else 1f)
+                 .padding(start = 24.dp, end = 10.dp, bottom = 16.dp),
+                 verticalArrangement = Arrangement.spacedBy(if (short) 3.dp else 6.dp)) {
+                 val showChannel = GuideInfoPart.CHANNEL !in hidden
+                 val showTags = GuideInfoPart.TAGS !in hidden
+-                if (showChannel || (showTags && (program?.isLive(now) == true || channel.catchup != null))) {
++                val showTitle = GuideInfoPart.TITLE !in hidden
++                if (showChannel || showTitle) {
+                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-                        if (showChannel && settings.showChannelLogos) {
++                        if (showChannel && settings.showChannelLogos)
+                             PetalixGuideLogo(channel, if (short) 43.dp else 64.dp, if (short) 24.dp else 35.dp)
+-                        }
+-                        if (showChannel && title != null) LiveText(name, Modifier.weight(1f, fill = false).basicMarquee(iterations = 3), color = GlassMuted, size = 13.sp)
+-                        if (showTags && program?.isLive(now) == true)
+-                            LiveText("● LIVE", color = PetalixLiveAccent, size = 11.sp, weight = FontWeight.Bold)
+-                        if (showTags && channel.catchup != null)
+-                            LiveText("Catch-up", color = GuideSilver, size = 11.sp)
++                        val heading = if (showTitle) title ?: name else name
++                        LiveText(heading, Modifier.weight(1f, fill = false).basicMarquee(iterations = 3),
++                            color = Color.White, size = if (short) 24.sp else 31.sp, weight = FontWeight.Medium)
+                     }
+                 }
+-                if (GuideInfoPart.TITLE !in hidden)
+-                    LiveText(title ?: name, Modifier.basicMarquee(iterations = 3), color = Color.White, size = if (short) 24.sp else 31.sp,
+-                        weight = FontWeight.Medium, maxLines = 1)
+                 if (settings.showPlaylistInInfo && ViewingLabels.source(channel.sourceName) != null)
+                     LiveText(channel.sourceName, color = GlassMuted, size = 11.sp)
+                 val minutesLeft = program?.takeIf { it.isLive(now) && GuideInfoPart.LEFT !in hidden }
+@@ -127,7 +111,15 @@ internal fun PetalixGlassHero(
+                 } else if (minutesLeft != null) {
+                     LiveText("${minutesLeft}m left", color = GlassMuted, size = 13.sp, weight = FontWeight.SemiBold)
+                 }
+-                val description = program?.description?.takeIf { it.isNotBlank() } ?: details?.description ?: about?.description
++                if (showTags && (program?.isLive(now) == true || channel.catchup != null)) {
++                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                        if (program?.isLive(now) == true)
++                            LiveText("● LIVE", color = PetalixLiveAccent, size = 11.sp, weight = FontWeight.Bold)
++                        if (channel.catchup != null)
++                            LiveText("Catch-up", color = GuideSilver, size = 11.sp)
++                    }
++                }
++                val description = program?.description?.takeIf { it.isNotBlank() }
+                 if (GuideInfoPart.DESCRIPTION !in hidden && !description.isNullOrBlank())
+                     LiveText(description, color = Color(0xFFF1F1F2), size = 14.sp, lineHeight = 19.sp,
+                         maxLines = if (short) 1 else 3)
+diff --git a/app/src/main/java/com/nuvio/tv/livetv/ui/PetalixGuideArtwork.kt b/app/src/main/java/com/nuvio/tv/livetv/ui/PetalixGuideArtwork.kt
+index 8067e51..7adac59 100644
+--- a/app/src/main/java/com/nuvio/tv/livetv/ui/PetalixGuideArtwork.kt
++++ b/app/src/main/java/com/nuvio/tv/livetv/ui/PetalixGuideArtwork.kt
+@@ -61,8 +61,7 @@ internal fun PetalixGuideLogo(
+             .size(if (hero) 960 else 192, if (hero) 540 else 104).scale(Scale.FIT).precision(Precision.INEXACT).build()
+     }
+     Box(
+-        modifier.size(width, height).clip(RoundedCornerShape(7.dp))
+-            .background(if (visible && !hero) Color(0xFF222225) else Color.Transparent),
++        modifier.size(width, height),
+         contentAlignment = Alignment.Center,
+     ) {
+         AsyncImage(

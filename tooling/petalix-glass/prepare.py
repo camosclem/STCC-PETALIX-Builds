@@ -99,6 +99,7 @@ tasks.withType<Test>().configureEach {
     from home_sidebar_patch import apply as apply_home_sidebar
     apply_home_sidebar(root)
     subprocess.run(["git", "apply", "--whitespace=error", str(HERE / "upstream-guide-refresh.patch")], cwd=root, check=True)
+    subprocess.run(["git", "apply", "--whitespace=error", str(HERE / "imd-live-header.patch")], cwd=root, check=True)
 
 if __name__ == "__main__":
     prepare(Path(sys.argv[1]).resolve())
