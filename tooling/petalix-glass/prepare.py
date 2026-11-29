@@ -101,6 +101,7 @@ tasks.withType<Test>().configureEach {
     apply_home_sidebar(root)
     subprocess.run(["git", "apply", "--whitespace=error", str(HERE / "upstream-guide-refresh.patch")], cwd=root, check=True)
     subprocess.run(["git", "apply", "--whitespace=error", str(HERE / "imd-live-header.patch")], cwd=root, check=True)
+    subprocess.run(["git", "apply", "--whitespace=error", str(HERE / "visible-guide.patch")], cwd=root, check=True)
 
     logo_index = root / "app/src/main/assets/petalix/channel-logo-sources.json"
     existing_logos = json.loads(logo_index.read_text())
