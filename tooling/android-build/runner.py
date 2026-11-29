@@ -20,12 +20,17 @@ def glass_candidate():
     return os.environ.get('PETALIX_GLASS_CANDIDATE') == 'true'
 
 
+def glass_baseline_4172():
+    return os.environ.get('PETALIX_GLASS_BASELINE_4172') == 'true'
+
+
 def verify_glass_job(item):
     if not item or item.get('recipeRevision') != GLASS_PANEL_BASE_RECIPE or (
         item.get('source', {}).get('sha') != NATIVE_PANEL_RECIPES[GLASS_PANEL_BASE_RECIPE][1]
     ):
         raise RuntimeError('The panel must authorize a Petalix 13.2 build for the guide candidate.')
-    if item['versionCode'] <= 1794797682:
+    minimum_version = 1795284172 if glass_baseline_4172() else 1794797682
+    if item['versionCode'] <= minimum_version:
         raise RuntimeError('The guide candidate needs a higher version than the previous published Petalix candidate.')
 
 MOTION_CUE_HASHES={
@@ -282,9 +287,12 @@ def sign_and_release():
                         if (not glass or marker != b'petalixHomeLiveCollection') and marker not in verified_dex:
                             raise RuntimeError('Navigation and focus repair missing: '+marker.decode())
                     if glass:
-                        if b'Browse Live TV' in verified_dex:
-                            raise RuntimeError('The Home Live TV category shelf is still present')
-                        for marker in (b'petalix-guide-logo', b'petalix-guide-art', b'petalix_better_posters_v1', b'Live TV Guide'):
+                        markers = (b'petalix-guide-logo', b'petalix-guide-art')
+                        if not glass_baseline_4172():
+                            if b'Browse Live TV' in verified_dex:
+                                raise RuntimeError('The Home Live TV category shelf is still present')
+                            markers += (b'petalix_better_posters_v1', b'Live TV Guide')
+                        for marker in markers:
                             if marker not in verified_dex:
                                 raise RuntimeError('Guide art loading missing: ' + marker.decode())
                 meta.update(
@@ -306,6 +314,14 @@ def sign_and_release():
                           'and the removal of Browse Live TV from Home. Preserves activation, '
                           'managed playlists, favorites, Sports Hub, and targeted device updates. '
                           'Stage for owner review and use Send updates after testing.',
+                )
+            if glass_baseline_4172():
+                meta.update(
+                    upstreamTag='1.2.0-beta.2.1 · 4172 baseline',
+                    petalixRecipeCommit='6ca38d5705078a7f71602ba1af22900c6dad4d1a',
+                    notes='Customer-signed Petalix build using the working 4172 guide source. '
+                          'Includes the customer package and panel update integration. '
+                          'Stage for owner review and verify installation and playback on a TV before rollout.',
                 )
             (out/(brand+'-release.json')).write_text(json.dumps(meta,indent=2)+'\n')
     if glass:

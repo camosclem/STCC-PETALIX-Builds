@@ -20,6 +20,11 @@ on:
         required: false
         default: false
         type: boolean
+      glass_baseline_4172:
+        description: 'Stage a customer-signed build from the working 4172 guide baseline. Requires a finished Petalix 13.2 build ID.'
+        required: false
+        default: false
+        type: boolean
       ui2_test:
         description: 'Manual only: build Petalix 2 UI using approved original package and signing via a panel-authorized rebuild ID. Does NOT deploy to customers.'
         required: false
@@ -53,7 +58,8 @@ jobs:
         env:
           REBUILD_BUILD_ID: ${{ inputs.rebuild_build }}
           PETALIX_UI2_TEST: ${{ inputs.ui2_test }}
-          PETALIX_GLASS_CANDIDATE: ${{ inputs.glass_candidate }}
+          PETALIX_GLASS_CANDIDATE: ${{ inputs.glass_candidate || inputs.glass_baseline_4172 }}
+          PETALIX_GLASS_BASELINE_4172: ${{ inputs.glass_baseline_4172 }}
         run: python3 tooling/android-build/runner.py claim
   sync-current:
     needs: claim
@@ -103,15 +109,15 @@ jobs:
           path: ui2-sources
           persist-credentials: false
       - name: Checkout the pinned Petalix guide candidate
-        if: ${{ inputs.glass_candidate && matrix.brand == 'petalix' }}
+        if: ${{ (inputs.glass_candidate || inputs.glass_baseline_4172) && matrix.brand == 'petalix' }}
         uses: actions/checkout@v4
         with:
           repository: camosclem/STCC-PETALIX-Builds
-          ref: 9572757193b34a2354f3624e594766893d9236e2
+          ref: ${{ inputs.glass_baseline_4172 && '6ca38d5705078a7f71602ba1af22900c6dad4d1a' || '9572757193b34a2354f3624e594766893d9236e2' }}
           path: glass-source
           persist-credentials: false
       - uses: actions/setup-go@v5
-        if: ${{ inputs.glass_candidate && matrix.brand == 'petalix' }}
+        if: ${{ (inputs.glass_candidate || inputs.glass_baseline_4172) && matrix.brand == 'petalix' }}
         with:
           go-version: '1.27.3'
           cache: false
@@ -128,10 +134,11 @@ jobs:
         env:
           SERVICE_BRAND: ${{ matrix.brand }}
           PETALIX_UI2_TEST: ${{ inputs.ui2_test }}
-          PETALIX_GLASS_CANDIDATE: ${{ inputs.glass_candidate }}
+          PETALIX_GLASS_CANDIDATE: ${{ inputs.glass_candidate || inputs.glass_baseline_4172 }}
+          PETALIX_GLASS_BASELINE_4172: ${{ inputs.glass_baseline_4172 }}
         run: python3 tooling/android-build/build.py "$SERVICE_BRAND"
       - name: Package OpenVPN corresponding source
-        if: ${{ inputs.glass_candidate && matrix.brand == 'petalix' }}
+        if: ${{ (inputs.glass_candidate || inputs.glass_baseline_4172) && matrix.brand == 'petalix' }}
         run: python3 android-work/vpn-android/ci/package-openvpn2-sources.py --output out/openvpn2-corresponding-source.tar.gz
       - uses: actions/upload-artifact@v4
         with:
@@ -154,7 +161,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PETALIX_UI2_TEST: ${{ inputs.ui2_test }}
       PETALIX_ONLY_TEST: ${{ inputs.petalix_only }}
-      PETALIX_GLASS_CANDIDATE: ${{ inputs.glass_candidate }}
+      PETALIX_GLASS_CANDIDATE: ${{ inputs.glass_candidate || inputs.glass_baseline_4172 }}
+      PETALIX_GLASS_BASELINE_4172: ${{ inputs.glass_baseline_4172 }}
     steps:
       - uses: actions/checkout@v4
         with:
