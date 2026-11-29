@@ -1,0 +1,242 @@
+[
+  {
+    "aliases": [
+      "WLOS",
+      "WLOSDT",
+      "WLOSTV",
+      "WLOS.us",
+      "WLOSDT.us",
+      "WLOSTV.us"
+    ],
+    "url": "https://raw.githubusercontent.com/jesmannstl/tvlogos/9e7e657ebf0b4e9eda5c2c9bdb1731cb7c23f78c/UnitedStates/ABC/WLOS.png",
+    "format": "PNG",
+    "width": 3200,
+    "states": [
+      "US-NC"
+    ]
+  },
+  {
+    "aliases": [
+      "WIS",
+      "WISDT",
+      "WISTV",
+      "WIS.us",
+      "WISDT.us",
+      "WISTV.us"
+    ],
+    "url": "https://raw.githubusercontent.com/jesmannstl/tvlogos/9e7e657ebf0b4e9eda5c2c9bdb1731cb7c23f78c/UnitedStates/NBC/WIS.png",
+    "format": "PNG",
+    "width": 360,
+    "states": [
+      "US-SC"
+    ]
+  },
+  {
+    "aliases": [
+      "WLTX",
+      "WLTXDT",
+      "WLTXTV",
+      "WLTX.us",
+      "WLTXDT.us",
+      "WLTXTV.us"
+    ],
+    "url": "https://raw.githubusercontent.com/jesmannstl/tvlogos/9e7e657ebf0b4e9eda5c2c9bdb1731cb7c23f78c/UnitedStates/CBS/WLTX.png",
+    "format": "PNG",
+    "width": 3200,
+    "states": [
+      "US-SC"
+    ]
+  },
+  {
+    "aliases": [
+      "WYFF",
+      "WYFFDT",
+      "WYFFTV",
+      "WYFF.us",
+      "WYFFDT.us",
+      "WYFFTV.us"
+    ],
+    "url": "https://raw.githubusercontent.com/jesmannstl/tvlogos/9e7e657ebf0b4e9eda5c2c9bdb1731cb7c23f78c/UnitedStates/NBC/WYFF.png",
+    "format": "PNG",
+    "width": 360,
+    "states": [
+      "US-SC"
+    ]
+  },
+  {
+    "aliases": [
+      "WSPA",
+      "WSPADT",
+      "WSPATV",
+      "WSPA.us",
+      "WSPADT.us",
+      "WSPATV.us"
+    ],
+    "url": "https://raw.githubusercontent.com/jesmannstl/tvlogos/9e7e657ebf0b4e9eda5c2c9bdb1731cb7c23f78c/UnitedStates/CBS/WSPA.png",
+    "format": "PNG",
+    "width": 3200,
+    "states": [
+      "US-SC"
+    ]
+  },
+  {
+    "aliases": [
+      "WCBD",
+      "WCBDDT",
+      "WCBDTV",
+      "WCBD.us",
+      "WCBDDT.us",
+      "WCBDTV.us"
+    ],
+    "url": "https://raw.githubusercontent.com/jesmannstl/tvlogos/9e7e657ebf0b4e9eda5c2c9bdb1731cb7c23f78c/UnitedStates/NBC/WCBD.png",
+    "format": "PNG",
+    "width": 360,
+    "states": [
+      "US-SC"
+    ]
+  },
+  {
+    "aliases": [
+      "WCSC",
+      "WCSCDT",
+      "WCSCTV",
+      "WCSC.us",
+      "WCSCDT.us",
+      "WCSCTV.us"
+    ],
+    "url": "https://raw.githubusercontent.com/jesmannstl/tvlogos/9e7e657ebf0b4e9eda5c2c9bdb1731cb7c23f78c/UnitedStates/CBS/WCSC.png",
+    "format": "PNG",
+    "width": 3200,
+    "states": [
+      "US-SC"
+    ]
+  },
+  {
+    "aliases": [
+      "WACH",
+      "WACHDT",
+      "WACHTV",
+      "WACH.us",
+      "WACHDT.us",
+      "WACHTV.us"
+    ],
+    "url": "https://raw.githubusercontent.com/jesmannstl/tvlogos/9e7e657ebf0b4e9eda5c2c9bdb1731cb7c23f78c/UnitedStates/FOX/WACH.png",
+    "format": "PNG",
+    "width": 3200,
+    "states": [
+      "US-SC"
+    ]
+  },
+  {
+    "aliases": [
+      "WISH",
+      "WISHDT",
+      "WISHTV",
+      "WISH.us",
+      "WISHDT.us",
+      "WISHTV.us"
+    ],
+    "url": "https://raw.githubusercontent.com/jesmannstl/tvlogos/9e7e657ebf0b4e9eda5c2c9bdb1731cb7c23f78c/UnitedStates/CW/WISH.png",
+    "format": "PNG",
+    "width": 3200,
+    "states": [
+      "US-IN"
+    ]
+  },
+  {
+    "aliases": [
+      "WXIN",
+      "WXINDT",
+      "WXINTV",
+      "WXIN.us",
+      "WXINDT.us",
+      "WXINTV.us"
+    ],
+    "url": "https://raw.githubusercontent.com/jesmannstl/tvlogos/9e7e657ebf0b4e9eda5c2c9bdb1731cb7c23f78c/UnitedStates/FOX/WXIN.png",
+    "format": "PNG",
+    "width": 3200,
+    "states": [
+      "US-IN"
+    ]
+  },
+  {
+    "aliases": [
+      "WANE",
+      "WANEDT",
+      "WANETV",
+      "WANE.us",
+      "WANEDT.us",
+      "WANETV.us"
+    ],
+    "url": "https://raw.githubusercontent.com/jesmannstl/tvlogos/9e7e657ebf0b4e9eda5c2c9bdb1731cb7c23f78c/UnitedStates/CBS/WANE.png",
+    "format": "PNG",
+    "width": 3200,
+    "states": [
+      "US-IN"
+    ]
+  },
+  {
+    "aliases": [
+      "WNDU",
+      "WNDUDT",
+      "WNDUTV",
+      "WNDU.us",
+      "WNDUDT.us",
+      "WNDUTV.us"
+    ],
+    "url": "https://raw.githubusercontent.com/jesmannstl/tvlogos/9e7e657ebf0b4e9eda5c2c9bdb1731cb7c23f78c/UnitedStates/NBC/WNDU.png",
+    "format": "PNG",
+    "width": 360,
+    "states": [
+      "US-IN"
+    ]
+  },
+  {
+    "aliases": [
+      "WSBT",
+      "WSBTDT",
+      "WSBTTV",
+      "WSBT.us",
+      "WSBTDT.us",
+      "WSBTTV.us"
+    ],
+    "url": "https://raw.githubusercontent.com/jesmannstl/tvlogos/9e7e657ebf0b4e9eda5c2c9bdb1731cb7c23f78c/UnitedStates/CBS/WSBT.png",
+    "format": "PNG",
+    "width": 3200,
+    "states": [
+      "US-IN"
+    ]
+  },
+  {
+    "aliases": [
+      "KSTC",
+      "KSTCDT",
+      "KSTCTV",
+      "KSTC.us",
+      "KSTCDT.us",
+      "KSTCTV.us"
+    ],
+    "url": "https://raw.githubusercontent.com/jesmannstl/tvlogos/9e7e657ebf0b4e9eda5c2c9bdb1731cb7c23f78c/UnitedStates/KSTC.png",
+    "format": "PNG",
+    "width": 3200,
+    "states": [
+      "US-MN"
+    ]
+  },
+  {
+    "aliases": [
+      "WFTC",
+      "WFTCDT",
+      "WFTCTV",
+      "WFTC.us",
+      "WFTCDT.us",
+      "WFTCTV.us"
+    ],
+    "url": "https://raw.githubusercontent.com/jesmannstl/tvlogos/9e7e657ebf0b4e9eda5c2c9bdb1731cb7c23f78c/UnitedStates/MNT/WFTC.png",
+    "format": "PNG",
+    "width": 3200,
+    "states": [
+      "US-MN"
+    ]
+  }
+]

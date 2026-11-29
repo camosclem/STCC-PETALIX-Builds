@@ -75,7 +75,7 @@ class PetalixGlassRemoteTest {
                                 digit = {}, lastChannel = {}, openSettings = {}
                             )) { modifier ->
                             val ch = channels[row]
-                            PetalixGlassHero(ch, epg.getValue(ch.key).first(), "file:///android_asset/petalix/home-art/live/news.jpg",
+                            PetalixGlassHero(ch, epg.getValue(ch.key).first(),
                                 group.title, settings, now, false, {}, { rail = true }, modifier)
                         }
                         if (rail) PetalixGlassCategories(ui, settings, railFocus, null, emptyMap(), emptySet(), {},
