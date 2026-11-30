@@ -166,6 +166,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PETALIX_UI2_TEST: ${{ inputs.ui2_test }}
       PETALIX_ONLY_TEST: ${{ inputs.petalix_only }}
+      PETALIX_OWNER_7465_GUIDE: ${{ inputs.owner_7465_guide }}
       PETALIX_GLASS_CANDIDATE: ${{ inputs.glass_candidate || (needs.claim.outputs.guide_baseline_4172 == 'true') }}
       PETALIX_GLASS_BASELINE_4172: ${{ (needs.claim.outputs.guide_baseline_4172 == 'true') }}
     steps:
