@@ -97,6 +97,8 @@ def claim():
     baseline_4172 = bool(value and value.get('guide4172WorkflowSha'))
     if baseline_4172 and value['guide4172WorkflowSha'] != os.environ.get('GITHUB_WORKFLOW_SHA'):
         raise RuntimeError('This workflow did not own the requested 4172 build.')
+    if os.environ.get('PETALIX_4172_VOD_LOCALS_TEST') == 'true' and not baseline_4172:
+        raise RuntimeError('The panel did not authorize a 4172 guide test build.')
     if glass or baseline_4172:
         verify_glass_job(value, baseline_4172=baseline_4172)
     if os.environ.get('PETALIX_UI2_TEST')=='true' and not value:

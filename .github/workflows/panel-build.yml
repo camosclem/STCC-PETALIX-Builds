@@ -15,6 +15,11 @@ on:
         required: false
         default: false
         type: boolean
+      petalix_4172_vod_locals_test:
+        description: 'Stage the 4172 VOD fallback and ZIP-on-category test for owner review.'
+        required: false
+        default: false
+        type: boolean
       glass_candidate:
         description: 'Prepare the new Petalix guide with the existing customer package and certificate. Requires a finished Petalix 13.2 build ID. Stages for review.'
         required: false
@@ -50,9 +55,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Validate 4172 VOD and locals test inputs
+        if: inputs.petalix_4172_vod_locals_test && (inputs.rebuild_build != '2e6d3057-ba82-4240-a4b9-fbae25eda333' || inputs.recover_build != '' || inputs.glass_candidate || inputs.ui2_test)
+        run: |
+          echo 'For this owner test, select only the completed 4172 panel rebuild and VOD and locals test.' >&2
+          exit 1
       - id: claim
         env:
           REBUILD_BUILD_ID: ${{ inputs.rebuild_build }}
+          PETALIX_4172_VOD_LOCALS_TEST: ${{ inputs.petalix_4172_vod_locals_test }}
           PETALIX_UI2_TEST: ${{ inputs.ui2_test }}
           PETALIX_GLASS_CANDIDATE: ${{ inputs.glass_candidate }}
         run: python3 tooling/android-build/runner.py claim
@@ -131,6 +142,7 @@ jobs:
           PETALIX_UI2_TEST: ${{ inputs.ui2_test }}
           PETALIX_GLASS_CANDIDATE: ${{ inputs.glass_candidate || (needs.claim.outputs.guide_baseline_4172 == 'true') }}
           PETALIX_GLASS_BASELINE_4172: ${{ (needs.claim.outputs.guide_baseline_4172 == 'true') }}
+          PETALIX_4172_VOD_LOCALS_TEST: ${{ inputs.petalix_4172_vod_locals_test }}
         run: python3 tooling/android-build/build.py "$SERVICE_BRAND"
       - name: Package OpenVPN corresponding source
         if: ${{ (inputs.glass_candidate || (needs.claim.outputs.guide_baseline_4172 == 'true')) && matrix.brand == 'petalix' }}
