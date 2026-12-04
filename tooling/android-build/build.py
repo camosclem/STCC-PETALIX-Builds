@@ -97,9 +97,10 @@ def prepare_native_panel(item,brand,work,cache):
         spec.loader.exec_module(guide)
         guide.prepare(work, panel=True)
         if os.environ.get('PETALIX_GLASS_BASELINE_4172') == 'true':
-            patch = pathlib.Path(__file__).with_name('petalix-4172-vod-locals.patch').resolve()
-            run(['git', '-C', work, 'apply', '--check', patch])
-            run(['git', '-C', work, 'apply', patch])
+            for filename in ('petalix-4172-vod-locals.patch', 'petalix-4172-dynamic-epg.patch'):
+                patch = pathlib.Path(__file__).with_name(filename).resolve()
+                run(['git', '-C', work, 'apply', '--check', patch])
+                run(['git', '-C', work, 'apply', patch])
     else:
         module.prepare(work,item['versionCode'],production=True)
     (work/'local.properties').write_text('sdk.dir='+os.environ.get('ANDROID_HOME',os.environ.get('ANDROID_SDK_ROOT',''))+'\n')
@@ -216,7 +217,11 @@ def main():
     cache=pathlib.Path('android-cache');cache.mkdir(exist_ok=True);work=pathlib.Path('android-work').resolve();out=pathlib.Path('out');out.mkdir(exist_ok=True)
     prepare(item,brand,work,cache)
     env=dict(os.environ,CI_USE_DEBUG_SIGNING='true',PETALIX_VOD_MANIFEST='')
-    command=[work/'gradlew',':app:testFullReleaseUnitTest','--tests','com.nuvio.tv.petalix.*',*(['--tests','com.nuvio.tv.core.player.thumbnail.*'] if item.get('recipeRevision') in ['seek-service-templates-test-v1','seek-service-templates-branding-test-v2'] else []),':app:assembleFullRelease','-PlivetvTestBuild=true','--no-daemon','--max-workers=1','-Pkotlin.compiler.execution.strategy=in-process','-Dorg.gradle.jvmargs=-Xmx4608m -XX:MaxMetaspaceSize=768m','-x',':app:lintVitalAnalyzeFullRelease','-x',':app:lintVitalReportFullRelease','-x',':app:lintVitalFullRelease']
+    dynamic_guide_tests = (
+        ['--tests', 'com.nuvio.tv.livetv.ui.EventGuideProgramsTest']
+        if os.environ.get('PETALIX_GLASS_BASELINE_4172') == 'true' else []
+    )
+    command=[work/'gradlew',':app:testFullReleaseUnitTest','--tests','com.nuvio.tv.petalix.*',*dynamic_guide_tests,*(['--tests','com.nuvio.tv.core.player.thumbnail.*'] if item.get('recipeRevision') in ['seek-service-templates-test-v1','seek-service-templates-branding-test-v2'] else []),':app:assembleFullRelease','-PlivetvTestBuild=true','--no-daemon','--max-workers=1','-Pkotlin.compiler.execution.strategy=in-process','-Dorg.gradle.jvmargs=-Xmx4608m -XX:MaxMetaspaceSize=768m','-x',':app:lintVitalAnalyzeFullRelease','-x',':app:lintVitalReportFullRelease','-x',':app:lintVitalFullRelease']
     if glass_candidate():
         command += ['-PpetalixOwnerArm=true']
     run(command,cwd=work,env=env)
