@@ -91,34 +91,46 @@
      suspend fun activate(pin: String) = mutex.withLock {
 --- a/app/src/main/java/com/nuvio/tv/livetv/ui/LiveTvViewModel.kt
 +++ b/app/src/main/java/com/nuvio/tv/livetv/ui/LiveTvViewModel.kt
-@@ -283,6 +283,8 @@
+@@ -283,6 +283,12 @@
      private fun sameForLists(a: LiveUserState, b: LiveUserState): Boolean = sameForLiveTvLists(a, b)
 
      // ------------------------------------------------------------ actions
 +
-+    internal suspend fun hasSelectedPetalixLocals(): Boolean = prefs.petalixLocalKeys().isNotEmpty()
++    internal suspend fun needsPetalixLocalsSetup(): Boolean {
++        if (prefs.petalixLocalKeys().isNotEmpty()) return false
++        repository.channels.first { it.isNotEmpty() }
++        return prefs.petalixLocalKeys().isEmpty()
++    }
 
      fun selectGroup(id: String) {
          session.currentGroupId.value = id
 --- a/app/src/main/java/com/nuvio/tv/livetv/ui/LiveTvGuideScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/livetv/ui/LiveTvGuideScreen.kt
-@@ -1083,6 +1083,15 @@
+@@ -1083,6 +1083,23 @@
      val setupLocals = androidx.activity.compose.rememberLauncherForActivityResult(
          androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
      ) { result -> openSavedLocals = result.resultCode == android.app.Activity.RESULT_OK }
 +    var promptedForLocals by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-+    suspend fun promptForLocals(explicit: Boolean = false) {
-+        val loaded = viewModel.uiState.value
-+        if (!loaded.guideReady || loaded.allVisibleChannels.isEmpty() ||
-+            (!explicit && promptedForLocals) || viewModel.hasSelectedPetalixLocals()) return
-+        if (!explicit && promptedForLocals) return
-+        promptedForLocals = true
-+        setupLocals.launch(android.content.Intent(guideContext, com.nuvio.tv.petalix.PetalixLocalsActivity::class.java))
++    var requestedLocalsSetup by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
++    fun requestLocalsSetup(explicit: Boolean = false) {
++        if (explicit || !promptedForLocals) requestedLocalsSetup = true
++    }
++    LaunchedEffect(requestedLocalsSetup) {
++        if (!requestedLocalsSetup) return@LaunchedEffect
++        // Category selection can precede guide projection. Wait for the underlying playlist.
++        if (viewModel.needsPetalixLocalsSetup()) {
++            promptedForLocals = true
++            setupLocals.launch(android.content.Intent(guideContext, com.nuvio.tv.petalix.PetalixLocalsActivity::class.java))
++        }
++        requestedLocalsSetup = false
++    }
++    LaunchedEffect(homeCategory, homeChannel) {
++        if (homeCategory != null && homeChannel == null) requestLocalsSetup(explicit = homeCategory == "My Locals")
 +    }
      LaunchedEffect(openSavedLocals, ui.groups) {
          if (!openSavedLocals) return@LaunchedEffect
          val group = ui.groups.firstOrNull { it.id == com.nuvio.tv.petalix.PETALIX_ZIP_LOCALS } ?: return@LaunchedEffect
-@@ -1108,9 +1117,8 @@
+@@ -1108,9 +1125,7 @@
                  else com.nuvio.tv.petalix.petalixNativeHomeGroup(homeCategory, loaded.groups)
              val group = loaded.groups.firstOrNull { it.id == id }
              if (group != null) pickGroup(group, false)
@@ -126,23 +138,25 @@
 -                setupLocals.launch(android.content.Intent(guideContext, com.nuvio.tv.petalix.PetalixLocalsActivity::class.java))
 -            } else focusGroups()
 +            else focusGroups()
-+            promptForLocals(explicit = homeCategory == "My Locals")
          }
          onHomeEntryHandled()
      }
-@@ -1360,7 +1368,11 @@
+@@ -1360,6 +1375,7 @@
                              resetToNow()
                              groupsOpen = false
                              nameFocus = settings.browseByChannelName
--                            scope.launch { delay(60); runCatching { gridFocus.requestFocus() } }
-+                            scope.launch {
-+                                promptForLocals(explicit = g.id == com.nuvio.tv.petalix.PETALIX_ZIP_LOCALS)
-+                                delay(60)
-+                                runCatching { gridFocus.requestFocus() }
-+                            }
++                            requestLocalsSetup(explicit = g.id == com.nuvio.tv.petalix.PETALIX_ZIP_LOCALS)
+                             scope.launch { delay(60); runCatching { gridFocus.requestFocus() } }
                          }
                      },
-                     onGroupMenu = { g -> if (!g.special) groupMenu = g },
+@@ -2376,6 +2392,7 @@
+                         pinGroup = null
+                         viewModel.selectGroup(g.id)
+                         groupsOpen = false
++                        requestLocalsSetup()
+                         scope.launch { delay(80); runCatching { gridFocus.requestFocus() } }
+                     } else pinWrong = true
+                 }
 --- a/app/src/main/java/com/nuvio/tv/petalix/PetalixStreamSelection.kt
 +++ b/app/src/main/java/com/nuvio/tv/petalix/PetalixStreamSelection.kt
 @@ -21,6 +21,10 @@
