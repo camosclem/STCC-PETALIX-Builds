@@ -35,6 +35,8 @@ on:
     paths: [.github/workflows/panel-build.yml, tooling/android-build/**]
   schedule:
     - cron: '3-59/5 * * * *'
+env:
+  PETALIX_4172_OWNER_REQUEST: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Stage 4172 VOD and locals owner test (#24)') }}
 concurrency:
   group: stcc-petalix-panel-build
   cancel-in-progress: false
@@ -62,8 +64,8 @@ jobs:
           exit 1
       - id: claim
         env:
-          REBUILD_BUILD_ID: ${{ inputs.rebuild_build }}
-          PETALIX_4172_VOD_LOCALS_TEST: ${{ inputs.petalix_4172_vod_locals_test }}
+          REBUILD_BUILD_ID: ${{ env.PETALIX_4172_OWNER_REQUEST == 'true' && '2e6d3057-ba82-4240-a4b9-fbae25eda333' || inputs.rebuild_build }}
+          PETALIX_4172_VOD_LOCALS_TEST: ${{ inputs.petalix_4172_vod_locals_test || env.PETALIX_4172_OWNER_REQUEST == 'true' }}
           PETALIX_UI2_TEST: ${{ inputs.ui2_test }}
           PETALIX_GLASS_CANDIDATE: ${{ inputs.glass_candidate }}
         run: python3 tooling/android-build/runner.py claim
@@ -142,7 +144,7 @@ jobs:
           PETALIX_UI2_TEST: ${{ inputs.ui2_test }}
           PETALIX_GLASS_CANDIDATE: ${{ inputs.glass_candidate || (needs.claim.outputs.guide_baseline_4172 == 'true') }}
           PETALIX_GLASS_BASELINE_4172: ${{ (needs.claim.outputs.guide_baseline_4172 == 'true') }}
-          PETALIX_4172_VOD_LOCALS_TEST: ${{ inputs.petalix_4172_vod_locals_test }}
+          PETALIX_4172_VOD_LOCALS_TEST: ${{ inputs.petalix_4172_vod_locals_test || env.PETALIX_4172_OWNER_REQUEST == 'true' }}
         run: python3 tooling/android-build/build.py "$SERVICE_BRAND"
       - name: Package OpenVPN corresponding source
         if: ${{ (inputs.glass_candidate || (needs.claim.outputs.guide_baseline_4172 == 'true')) && matrix.brand == 'petalix' }}
