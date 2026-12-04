@@ -1,0 +1,539 @@
+--- /dev/null
++++ b/app/src/main/java/com/nuvio/tv/livetv/ui/EventGuidePrograms.kt
+@@ -0,0 +1,249 @@
++package com.nuvio.tv.livetv.ui
++
++import com.nuvio.tv.livetv.data.LiveTvRepository
++import com.nuvio.tv.livetv.model.ChannelNameSchedule
++import com.nuvio.tv.livetv.model.EpgProgram
++import com.nuvio.tv.livetv.model.LiveChannel
++import com.nuvio.tv.livetv.sports.ChannelMatch
++import com.nuvio.tv.livetv.sports.EventSource
++import com.nuvio.tv.livetv.sports.GameState
++import com.nuvio.tv.livetv.sports.SportsCatalog
++import com.nuvio.tv.livetv.sports.SportsEvent
++import java.time.DayOfWeek
++import java.time.Instant
++import java.time.LocalDate
++import java.time.LocalTime
++import java.time.MonthDay
++import java.time.ZoneId
++import java.time.ZoneOffset
++import java.util.Locale
++
++/** Names are display hints for dedicated event slots, never inputs to the provider EPG or Sports matcher. */
++internal object EventGuidePrograms {
++    private val guidePlaceholders = setOf("", "schedule unavailable", "no schedule", "check back later", "no event")
++
++    private fun isExplicitGuidePlaceholder(title: String): Boolean =
++        LiveTvRepository.isPlaceholderTitle(title) || title.trim().lowercase(Locale.ROOT) in guidePlaceholders
++
++    private const val MINUTE_MS = 60_000L
++    private const val MAX_EVENT_MS = 8 * 60 * MINUTE_MS
++    private const val FRESH_SLOT_MS = 12 * 60 * MINUTE_MS
++    private const val LOOK_AHEAD_MS = 3 * 24 * 60 * MINUTE_MS
++    private val eastern = ZoneId.of("America/New_York")
++    private val pacific = ZoneId.of("America/Los_Angeles")
++    private val monthNumbers = "jan feb mar apr may jun jul aug sep oct nov dec".split(' ')
++    private val slotName = Regex(
++        """^\s*(?:(?:\|[a-z]{2,3}\||\[[a-z]{2,3}\]|[a-z]{2,3}\s*(?:[:|]|\s-))\s*|[a-z]{2,3}\s+(?=\())?""" +
++            """\(?(?:espn\+|espn plus|ppv|events?|ncaaf|ncaab|nfl|nhl|nba|mlb|ufc)\s*#?\s*\d{1,4}\)?\s*[-:|]\s*(.+)$""",
++        RegexOption.IGNORE_CASE,
++    )
++    private val stamp = Regex("""\s*\((\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)(Z|[+-]\d{2}:\d{2})?\)\s*$""", RegexOption.IGNORE_CASE)
++    private val clock = Regex(
++        """\s+(?:(\d{4}-\d{2}-\d{2})\s+|([a-z]{3})\s+(\d{1,2})\s+)?(\d{1,2}):(\d{2})\s*(am|pm)?\s*(et|est|edt|pt|pst|pdt|gmt|utc)\s*$""",
++        RegexOption.IGNORE_CASE,
++    )
++    private val liveSlotName = Regex(
++        """^\s*(?:live|next)\s*\|\s*([^|]+?)\s*\|\s*([a-z]{3})\s+(\d{1,2})\s+([a-z]{3})\s+(\d{1,2}):(\d{2})\s*(am|pm)?\s*""" +
++            """(et|est|edt|pt|pst|pdt|gmt|utc)(?:\s+\([a-z]{2,3}\))?(?:\s*\|\s*[^|]+)*?\s*\|\s*""" +
++            """(?:[a-z]{2,3}\s*:\s*)?(?:espn\+|espn plus)\s+ppv\s*#?\s*\d{1,4}\s*$""",
++        RegexOption.IGNORE_CASE,
++    )
++    private val notEvent = Regex("""\b(?:no events?|no game|off air|to be announced|tba|coming soon|replay|highlights?)\b|^[-\s]*\d*[-\s]*$""", RegexOption.IGNORE_CASE)
++    private val announcerDate = Regex("""(?:\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}:\d{2}\b)""")
++
++    internal data class Slot(
++        val channel: LiveChannel,
++        val title: String,
++        val statedDate: LocalDate?,
++        val explicitStart: Long?,
++        val calendarClock: CalendarClock? = null,
++    )
++
++    internal data class CalendarClock(
++        val day: MonthDay,
++        val weekday: DayOfWeek,
++        val time: LocalTime,
++        val zone: ZoneId,
++    )
++
++    fun slots(channels: List<LiveChannel>): Map<String, Slot> = buildMap {
++        for (channel in channels) {
++            val live = parseLiveSlot(channel)
++            if (live != null) {
++                put(channel.key, live)
++                continue
++            }
++            val payload = slotName.matchEntire(channel.name)?.groupValues?.get(1) ?: continue
++            val machine = stamp.find(payload)
++            val date = parseDate(machine?.groupValues?.get(1).orEmpty())
++            if (machine != null && date == null) continue
++            val unstamped = if (machine == null) payload else payload.substring(0, machine.range.first).trimEnd()
++            val human = clock.find(unstamped)
++            val title = if (human == null) unstamped.trim() else unstamped.substring(0, human.range.first).trimEnd()
++            if (!isEventTitle(title)) continue
++            val statedDate = human?.groupValues?.get(1)?.let(::parseDate) ?: date
++            // The visible ET clock is the source's stated start. The appended local timestamp can
++            // add seconds to number slots, so its clock is only used when it carries its own offset.
++            val offsetTime = offsetStart(machine, date)
++            if (!machine?.groupValues?.get(3).isNullOrEmpty() && offsetTime == null) continue
++            val explicit = if (human != null) humanStart(human, statedDate, date) else offsetTime
++            // Don't promote an event to a schedule after rejecting conflicting or incomplete timing.
++            if ((human != null && explicit == null) || (human == null && announcerDate.containsMatchIn(title))) continue
++            if (offsetTime != null && explicit != null && kotlin.math.abs(offsetTime - explicit) > 2 * MINUTE_MS) continue
++            put(channel.key, Slot(channel, title, statedDate, explicit))
++        }
++    }
++
++    private fun parseLiveSlot(channel: LiveChannel): Slot? {
++        val match = liveSlotName.matchEntire(channel.name) ?: return null
++        val title = match.groupValues[1].trim()
++        if (!isEventTitle(title)) return null
++        val day = match.groupValues[3].toInt()
++        val month = monthNumbers.indexOf(match.groupValues[4].lowercase(Locale.ROOT)) + 1
++        val monthDay = runCatching { MonthDay.of(month, day) }.getOrNull() ?: return null
++        val weekday = DayOfWeek.entries.firstOrNull { it.name.take(3).equals(match.groupValues[2], ignoreCase = true) }
++            ?: return null
++        val time = parseTime(match.groupValues[5], match.groupValues[6], match.groupValues[7]) ?: return null
++        return Slot(channel, title, statedDate = null, explicitStart = null,
++            calendarClock = CalendarClock(monthDay, weekday, time, zoneFor(match.groupValues[8])))
++    }
++
++    private fun isEventTitle(title: String): Boolean =
++        title.count(Char::isLetter) >= 4 && !notEvent.containsMatchIn(title) && !isExplicitGuidePlaceholder(title)
++
++    private fun parseDate(text: String): LocalDate? = text.takeIf(String::isNotBlank)?.let {
++        runCatching { LocalDate.parse(it) }.getOrNull()
++    }
++
++    private fun humanStart(clock: MatchResult, date: LocalDate?, machineDate: LocalDate?): Long? {
++        date ?: return null
++        if (machineDate != null && date != machineDate) return null
++        val month = clock.groupValues[2].lowercase(Locale.ROOT)
++        if (month.isNotEmpty() && (monthNumbers.indexOf(month) + 1 != date.monthValue ||
++                clock.groupValues[3].toIntOrNull() != date.dayOfMonth)) return null
++        val time = parseTime(clock.groupValues[4], clock.groupValues[5], clock.groupValues[6]) ?: return null
++        return timeAt(date, time, zoneFor(clock.groupValues[7]))
++    }
++
++    private fun parseTime(hours: String, minutes: String, amPm: String): LocalTime? {
++        var hour = hours.toInt()
++        val suffix = amPm.lowercase(Locale.ROOT)
++        if (suffix.isNotEmpty()) {
++            if (hour !in 1..12) return null
++            hour = hour % 12 + if (suffix == "pm") 12 else 0
++        }
++        return runCatching { LocalTime.of(hour, minutes.toInt()) }.getOrNull()
++    }
++
++    private fun zoneFor(zone: String): ZoneId = when (zone.uppercase(Locale.ROOT)) {
++        "ET" -> eastern
++        "PT" -> pacific
++        "EST" -> ZoneOffset.ofHours(-5)
++        "EDT" -> ZoneOffset.ofHours(-4)
++        "PST" -> ZoneOffset.ofHours(-8)
++        "PDT" -> ZoneOffset.ofHours(-7)
++        else -> ZoneOffset.UTC
++    }
++
++    private fun timeAt(date: LocalDate, time: LocalTime, zone: ZoneId): Long? {
++        val dateTime = date.atTime(time)
++        val offset = zone.rules.getValidOffsets(dateTime).singleOrNull() ?: return null
++        return dateTime.toInstant(offset).toEpochMilli()
++    }
++
++    private fun offsetStart(stamp: MatchResult?, date: LocalDate?): Long? {
++        stamp ?: return null
++        date ?: return null
++        val offset = stamp.groupValues[3].takeIf(String::isNotBlank) ?: return null
++        return runCatching {
++            date.atTime(LocalTime.parse(stamp.groupValues[2])).toInstant(ZoneOffset.of(offset.uppercase(Locale.ROOT))).toEpochMilli()
++        }.getOrNull()
++    }
++
++    fun infer(
++        slots: Map<String, Slot>,
++        events: List<SportsEvent>,
++        matches: Map<String, List<ChannelMatch>>,
++        playlistUpdated: Map<String, Long>,
++        now: Long,
++    ): Map<String, EpgProgram> {
++        if (slots.isEmpty()) return emptyMap()
++        val explicitStarts = buildMap {
++            for ((key, slot) in slots) {
++                val start = slot.explicitStart ?: slot.calendarClock?.let { clock ->
++                    val updated = playlistUpdated[slot.channel.sourceId]?.takeIf { it in (now - FRESH_SLOT_MS)..now }
++                        ?: return@let null
++                    // A date without a year must agree with the printed weekday and with
++                    // the new playlist's soon-to-air window, including at New Year.
++                    val year = Instant.ofEpochMilli(updated).atZone(clock.zone).year
++                    (year - 1..year + 1).mapNotNull { y ->
++                        val date = clock.day.takeIf { it.isValidYear(y) }?.atYear(y) ?: return@mapNotNull null
++                        if (date.dayOfWeek == clock.weekday) timeAt(date, clock.time, clock.zone) else null
++                    }.singleOrNull { it in (now - MAX_EVENT_MS)..(now + LOOK_AHEAD_MS) }
++                }
++                if (start != null) put(key, start)
++            }
++        }
++        val candidates = HashMap<String, MutableList<SportsEvent>>()
++        for (event in events) {
++            if (!event.hasTime || event.state == GameState.OFF || event.source == EventSource.GUIDE ||
++                event.startMs !in (now - MAX_EVENT_MS)..(now + LOOK_AHEAD_MS)) continue
++            for (match in matches[event.id].orEmpty()) {
++                if (match.how != "Channel name" || match.score < 95 || match.program != null) continue
++                val slot = slots[match.channel.key] ?: continue
++                // A cached match must still be for the exact feed and its current, unrenamed label.
++                if (slot.channel.sourceId != match.channel.sourceId || slot.channel.name != match.channel.name) continue
++                val explicit = explicitStarts[slot.channel.key]
++                if ((slot.calendarClock != null && explicit == null) || !sameStart(slot.statedDate, explicit, event.startMs)) continue
++                if (slot.statedDate == null && explicit == null) {
++                    val updated = playlistUpdated[slot.channel.sourceId] ?: continue
++                    if (updated !in (now - FRESH_SLOT_MS)..now || kotlin.math.abs(event.startMs - updated) > FRESH_SLOT_MS) continue
++                }
++                candidates.getOrPut(slot.channel.key) { ArrayList() }.add(event)
++            }
++        }
++        return buildMap {
++            for ((key, slot) in slots) {
++                val match = candidates[key].orEmpty().distinctBy { it.id }.singleOrNull()
++                if (match?.state == GameState.POST) continue
++                val start = explicitStarts[key] ?: match?.startMs ?: continue
++                val knownEnd = match?.endMs?.takeIf { it in (start + MINUTE_MS)..(start + MAX_EVENT_MS) }
++                val minutes = match?.let { SportsCatalog.league(it.leagueId)?.minutes } ?: 120
++                val stop = knownEnd ?: start + minutes.coerceIn(30, 360) * MINUTE_MS
++                if (stop <= now || start > now + LOOK_AHEAD_MS) continue
++                put(key, EpgProgram(startMs = start, stopMs = stop, title = slot.title,
++                    channelNameSchedule = if (knownEnd == null) ChannelNameSchedule.ESTIMATED_END else ChannelNameSchedule.KNOWN_END))
++            }
++        }
++    }
++
++    private fun sameStart(date: LocalDate?, explicit: Long?, startMs: Long): Boolean {
++        if (explicit != null) return kotlin.math.abs(startMs - explicit) <= 2 * MINUTE_MS
++        date ?: return true
++        val instant = Instant.ofEpochMilli(startMs)
++        return date == instant.atZone(eastern).toLocalDate() || date == instant.atZone(ZoneOffset.UTC).toLocalDate()
++    }
++
++    fun merge(
++        provider: Map<String, List<EpgProgram>>,
++        estimated: Map<String, EpgProgram>,
++        manualAssignments: Set<String>,
++    ): Map<String, List<EpgProgram>> = buildMap {
++        for ((key, entry) in estimated) {
++            if (key in manualAssignments) continue
++            val origin = provider[key].orEmpty()
++            if (origin.any { it.startMs < entry.stopMs && it.stopMs > entry.startMs && !isExplicitGuidePlaceholder(it.title) }) continue
++            val kept = ArrayList<EpgProgram>(origin.size + 3)
++            for (p in origin) {
++                if (p.stopMs <= entry.startMs || p.startMs >= entry.stopMs) kept += p
++                else {
++                    if (p.startMs < entry.startMs) kept += p.copy(stopMs = entry.startMs)
++                    if (p.stopMs > entry.stopMs) kept += p.copy(startMs = entry.stopMs)
++                }
++            }
++            kept += entry
++            kept.sortBy { it.startMs }
++            put(key, kept)
++        }
++    }
++}
+--- /dev/null
++++ b/app/src/test/java/com/nuvio/tv/livetv/ui/EventGuideProgramsTest.kt
+@@ -0,0 +1,128 @@
++package com.nuvio.tv.livetv.ui
++
++import com.nuvio.tv.livetv.model.ChannelNameSchedule
++import com.nuvio.tv.livetv.model.EpgProgram
++import com.nuvio.tv.livetv.model.LiveChannel
++import com.nuvio.tv.livetv.sports.ChannelMatch
++import com.nuvio.tv.livetv.sports.EventSource
++import com.nuvio.tv.livetv.sports.GameState
++import com.nuvio.tv.livetv.sports.SportsEvent
++import java.time.Instant
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class EventGuideProgramsTest {
++    private val now = time("2026-11-29T18:00:00Z")
++    private val start = time("2026-11-29T19:00:00Z")
++    private val stop = time("2026-11-29T21:00:00Z")
++    private val title = "South Carolina State vs. South Alabama"
++    private val timedName = "US (ESPN+ 075) | $title Nov 29 2:00PM ET (2026-11-29 14:01:00)"
++
++    @Test
++    fun explicitlyTimedSlotsUseTheVisibleTimeZoneAndExpire() {
++        val slots = EventGuidePrograms.slots(listOf(feed(timedName)))
++        val inferred = EventGuidePrograms.infer(slots, emptyList(), emptyMap(), emptyMap(), now)
++
++        assertEquals(EpgProgram(startMs = start, stopMs = stop, title = title,
++            channelNameSchedule = ChannelNameSchedule.ESTIMATED_END), inferred["feed"])
++        assertTrue(EventGuidePrograms.infer(slots, emptyList(), emptyMap(), emptyMap(), stop).isEmpty())
++    }
++
++    @Test
++    fun livePpvLabelsNeedMatchingWeekdayAndFreshPlaylist() {
++        val valid = "LIVE | $title | Sun 29 Nov 16:00 EST (US) | 8K EXCLUSIVE | US: ESPN+ PPV 95"
++        val wrongDay = valid.replace("Sun", "Sat")
++        val wrongFeed = valid.replace("ESPN+ PPV 95", "ESPN HD")
++        val slots = EventGuidePrograms.slots(
++            listOf(feed(valid), feed(valid.replace("LIVE", "NEXT"), key = "next"),
++                feed(wrongDay, key = "weekday"), feed(wrongFeed, key = "network")),
++        )
++        assertTrue(EventGuidePrograms.infer(slots, emptyList(), emptyMap(), emptyMap(), now).isEmpty())
++        val inferred = EventGuidePrograms.infer(slots, emptyList(), emptyMap(), mapOf("provider" to now), now)
++        assertEquals(setOf("feed", "next"), inferred.keys)
++        assertEquals(time("2026-11-29T21:00:00Z"), inferred["feed"]?.startMs)
++        assertEquals(title, inferred["feed"]?.title)
++    }
++
++    @Test
++    fun zonelessPlaceholdersAndConflictingDatesDontBecomeStandaloneSchedules() {
++        val names = listOf(
++            "ESPN | $title Nov 29 2:00PM ET (2026-11-29 14:00:00)",
++            "ESPN+ 075 | No event (2026-11-29 14:00:00)",
++            "ESPN+ 075 | $title (2026-11-29 14:00:00)",
++            "PPV 075 | $title Nov 30 2:00PM ET (2026-11-29 14:00:00)",
++            "NFL 075 | $title Nov 29 2:00PM ET (2026-11-29 21:00:00Z)",
++            "US (ESPN+ 075) | $title Nov 29 2:00PM ET",
++        )
++        val slots = EventGuidePrograms.slots(names.mapIndexed { i, name -> feed(name, key = "$i") })
++        assertEquals(setOf("2"), slots.keys)
++        assertTrue(EventGuidePrograms.infer(slots, emptyList(), emptyMap(), emptyMap(), now).isEmpty())
++    }
++
++    @Test
++    fun unzonedSlotNeedsUniqueIndependentScheduleOrExplicitStart() {
++        val channel = feed("US (ESPN+ 075) | $title (2026-11-29 14:00:00)")
++        val slots = EventGuidePrograms.slots(listOf(channel))
++        val event = scheduled("game")
++        val match = match(channel)
++        val independent = EventGuidePrograms.infer(slots, listOf(event), mapOf(event.id to listOf(match)), emptyMap(), now)
++        assertEquals(EpgProgram(startMs = start, stopMs = stop, title = title,
++            channelNameSchedule = ChannelNameSchedule.KNOWN_END), independent[channel.key])
++
++        val wrongSources = listOf(event.copy(source = EventSource.GUIDE), event.copy(hasTime = false), event.copy(state = GameState.POST))
++        for (wrong in wrongSources) {
++            assertTrue(EventGuidePrograms.infer(slots, listOf(wrong), mapOf(wrong.id to listOf(match)), emptyMap(), now).isEmpty())
++        }
++        val another = scheduled("another")
++        assertTrue(EventGuidePrograms.infer(
++            slots, listOf(event, another), mapOf(event.id to listOf(match), another.id to listOf(match)), emptyMap(), now,
++        ).isEmpty())
++    }
++
++    @Test
++    fun undatedSlotRequiresFreshPlaylistAndUnchangedFeedName() {
++        val channel = feed("ESPN+ 075 | $title")
++        val slots = EventGuidePrograms.slots(listOf(channel))
++        val event = scheduled("game")
++        val matches = mapOf(event.id to listOf(match(channel)))
++        val stale = mapOf(channel.sourceId to time("2026-11-27T18:00:00Z"))
++        val fresh = mapOf(channel.sourceId to now)
++        assertTrue(EventGuidePrograms.infer(slots, listOf(event), matches, stale, now).isEmpty())
++        assertEquals(start, EventGuidePrograms.infer(slots, listOf(event), matches, fresh, now)[channel.key]?.startMs)
++        val renamed = mapOf(event.id to listOf(match(channel.copy(name = "ESPN+ 075 | another game"))))
++        assertTrue(EventGuidePrograms.infer(slots, listOf(event), renamed, fresh, now).isEmpty())
++    }
++
++    @Test
++    fun preservesRealListingsAndManualChoicesWhenFillingPlaceholder() {
++        val slots = EventGuidePrograms.slots(listOf(feed(timedName)))
++        val generated = EventGuidePrograms.infer(slots, emptyList(), emptyMap(), emptyMap(), now)
++        val filler = EpgProgram(startMs = now, stopMs = stop + 60 * 60_000L, title = "Schedule unavailable")
++        val fallback = mapOf("feed" to listOf(filler))
++        val merged = EventGuidePrograms.merge(fallback, generated, emptySet())
++        assertEquals(listOf(filler.copy(stopMs = start), generated.getValue("feed"), filler.copy(startMs = stop)), merged["feed"])
++        assertEquals(listOf(filler), fallback["feed"])
++        assertTrue(EventGuidePrograms.merge(fallback, generated, setOf("feed")).isEmpty())
++
++        val real = mapOf("feed" to listOf(filler.copy(title = "Live college basketball", providerProgramId = "123")))
++        assertTrue(EventGuidePrograms.merge(real, generated, emptySet()).isEmpty())
++        val longEvent = mapOf("feed" to listOf(filler.copy(title = title, stopMs = stop + 10 * 60 * 60_000L)))
++        assertTrue(EventGuidePrograms.merge(longEvent, generated, emptySet()).isEmpty())
++    }
++
++    private fun feed(name: String, key: String = "feed") = LiveChannel(
++        key = key, sourceId = "provider", sourceName = "Test", name = name, tvgId = null,
++        tvgName = null, logo = null, groupId = "events", group = "Events", number = 75, url = "",
++    )
++
++    private fun scheduled(id: String) = SportsEvent(
++        id, "ncaab", start, true, GameState.PRE, title, null, null, null, null, endMs = stop,
++    )
++
++    private fun match(channel: LiveChannel) = ChannelMatch(
++        channel, 95, "Channel name", null, quality = null, catchup = false,
++    )
++
++    private fun time(instant: String) = Instant.parse(instant).toEpochMilli()
++}
+--- a/app/src/main/java/com/nuvio/tv/livetv/model/LiveTvModels.kt
++++ b/app/src/main/java/com/nuvio/tv/livetv/model/LiveTvModels.kt
+@@ -309,4 +309,6 @@
+ )
+
++enum class ChannelNameSchedule { KNOWN_END, ESTIMATED_END }
++
+ data class EpgProgram(
+     val startMs: Long,
+@@ -324,5 +326,6 @@
+     val providerProgramId: String? = null,
+     /** Portal identity which issued the archive id; other guides can still provide the text. */
+-    val providerSourceIdentity: String? = null
++    val providerSourceIdentity: String? = null,
++    val channelNameSchedule: ChannelNameSchedule? = null
+ ) {
+     fun isLive(nowMs: Long): Boolean = nowMs in startMs until stopMs
+--- a/app/src/main/java/com/nuvio/tv/livetv/ui/LiveTvViewModel.kt
++++ b/app/src/main/java/com/nuvio/tv/livetv/ui/LiveTvViewModel.kt
+@@ -101,4 +101,5 @@
+     val recorder: com.nuvio.tv.livetv.record.LiveTvRecorder,
+     val scheduler: com.nuvio.tv.livetv.record.LiveTvRecordingScheduler,
++    sportsRepository: com.nuvio.tv.livetv.sports.SportsRepository,
+     private val hooks: com.nuvio.tv.livetv.player.LiveTvPlayerHooks
+ ) : ViewModel(), com.nuvio.tv.livetv.player.LiveTvPlayerHooks.Owner {
+@@ -193,4 +194,24 @@
+         }
+     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
++
++    private val eventSchedules = combine(
++        repository.channels.map(EventGuidePrograms::slots).distinctUntilChanged(),
++        sportsRepository.known,
++        sportsRepository.matches,
++        prefs.playlists.map { list -> list.associate { it.id to it.lastUpdatedMs } }.distinctUntilChanged(),
++        now,
++    ) { slots, events, matches, updated, time ->
++        EventGuidePrograms.infer(slots, events, matches, updated, time)
++    }.distinctUntilChanged()
++
++    val guideDisplayPrograms: StateFlow<Map<String, List<EpgProgram>>> = combine(
++        programs,
++        eventSchedules,
++        userState.map { it.epgOverrides.keys }.distinctUntilChanged(),
++    ) { listings, inferred, assigned ->
++        val rows = EventGuidePrograms.merge(listings, inferred, assigned)
++        if (rows.isEmpty()) listings else listings + rows
++    }.flowOn(Dispatchers.Default)
++        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, 0), emptyMap())
+
+     private val hasSources: StateFlow<Boolean> = prefs.playlists.map { it.isNotEmpty() }
+--- a/app/src/main/java/com/nuvio/tv/livetv/ui/LiveTvGuideScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/livetv/ui/LiveTvGuideScreen.kt
+@@ -322,4 +322,6 @@
+     }
+     val programs by viewModel.programs.collectAsStateWithLifecycle()
++    val inferredPrograms by viewModel.guideDisplayPrograms.collectAsStateWithLifecycle()
++    val displayPrograms = inferredPrograms.ifEmpty { programs }
+     val status by viewModel.status.collectAsStateWithLifecycle()
+     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
+@@ -840,5 +842,5 @@
+
+     val focusedChannel = channels.getOrNull(row)
+-    val focusedPrograms = rememberGuidePrograms(focusedChannel, programs[focusedChannel?.key].orEmpty(), now, settings.epgPastHours)
++    val focusedPrograms = rememberGuidePrograms(focusedChannel, displayPrograms[focusedChannel?.key].orEmpty(), now, settings.epgPastHours)
+
+     fun blockAt(list: List<EpgProgram>, at: Long): GuideBlock {
+@@ -872,5 +874,5 @@
+         val channel = focusedChannel ?: return@LaunchedEffect
+         val program = focusedBlock?.program ?: return@LaunchedEffect
+-        if (column != GuideColumn.PROGRAM || channel.stalkerRef == null ||
++        if (program.channelNameSchedule != null || column != GuideColumn.PROGRAM || channel.stalkerRef == null ||
+             program.stopMs > System.currentTimeMillis() || (!program.providerProgramId.isNullOrBlank() &&
+                 program.providerSourceIdentity == channel.stalkerRef.sourceIdentity)
+@@ -888,5 +890,5 @@
+     val headerBlock = if (browsingGroups && playingChannel != null) {
+         val headerPrograms = if (playingChannel.key == focusedChannel?.key) focusedPrograms
+-        else rememberGuidePrograms(playingChannel, programs[playingChannel.key].orEmpty(), now, settings.epgPastHours)
++        else rememberGuidePrograms(playingChannel, displayPrograms[playingChannel.key].orEmpty(), now, settings.epgPastHours)
+         val airing = remember(headerPrograms) { PetalixAirtimes(headerPrograms) }.at(now)
+         GuideBlock(airing.start, airing.end, airing.program)
+@@ -961,4 +963,5 @@
+         when {
+             now >= block.startMs && now < block.stopMs -> playChannel(ch)
++            block.program?.channelNameSchedule != null -> Unit
+             block.stopMs <= now && block.program != null &&
+                 CatchupUrlBuilder.isAvailable(ch, block.program, now) -> {
+@@ -1221,6 +1224,7 @@
+                         val program = air.program
+                         when {
+-                            options -> menuTarget = MenuTarget(ch, block)
++                            options -> menuTarget = MenuTarget(ch, block.takeIf { program?.channelNameSchedule == null })
+                             air.contains(now) -> playChannel(ch)
++                            program?.channelNameSchedule != null -> Unit
+                             else -> {
+                                 column = GuideColumn.PROGRAM
+@@ -1237,5 +1241,5 @@
+                 openSettings = onOpenSettings
+             )
+-            PetalixGlassGuide(ui, channels, settings, programs, marks, playback.channelKey, now,
++            PetalixGlassGuide(ui, channels, settings, displayPrograms, marks, playback.channelKey, now,
+                 windowStart, if (column == GuideColumn.CHANNEL) now else cursorMs, row, groupsOpen,
+                 listState, gridFocus, { gridFocused = it }, controls) { modifier ->
+@@ -1621,5 +1625,5 @@
+                                     fun openMenu() {
+                                         longPressFired = true
+-                                        focusedChannel?.let { menuTarget = MenuTarget(it, focusedBlock) }
++                                        focusedChannel?.let { menuTarget = MenuTarget(it, focusedBlock?.takeIf { block -> block.program?.channelNameSchedule == null }) }
+                                     }
+                                     if (event.type == KeyEventType.KeyDown) {
+@@ -1726,5 +1730,5 @@
+                                     event.key == Key.MediaRewind -> { repeat(4) { moveLeft(held = true) }; true }
+                                     event.key == Key.Menu || event.key == Key.Info -> {
+-                                        focusedChannel?.let { menuTarget = MenuTarget(it, focusedBlock) }
++                                        focusedChannel?.let { menuTarget = MenuTarget(it, focusedBlock?.takeIf { block -> block.program?.channelNameSchedule == null }) }
+                                         true
+                                     }
+@@ -1790,5 +1794,5 @@
+                                         androidx.compose.runtime.CompositionLocalProvider(LocalGuideScale provides guideScale(settings)) { GuideRow(
+                                             channel = ch,
+-                                            programs = rememberGuidePrograms(ch, programs[ch.key].orEmpty(), now, settings.epgPastHours),
++                                            programs = rememberGuidePrograms(ch, displayPrograms[ch.key].orEmpty(), now, settings.epgPastHours),
+                                             settings = settings,
+                                             rowHeight = rowHeight,
+--- a/app/src/main/java/com/nuvio/tv/livetv/ui/PetalixGlassSurface.kt
++++ b/app/src/main/java/com/nuvio/tv/livetv/ui/PetalixGlassSurface.kt
+@@ -67,10 +67,21 @@
+     val compact = settings.smallHeader
+     val hidden = remember(settings.guideInfoHidden) { BarPart.parse(settings.guideInfoHidden) }
+-    val details = if (settings.showProgramDetails && channel != null)
++    val inferred = program?.channelNameSchedule
++    val details = if (inferred == null && settings.showProgramDetails && channel != null)
+         key(channel.key, program?.startMs) { rememberShowDetails(channel.key, program) } else null
+-    val about = if (settings.showProgramDetails && channel != null)
++    val about = if (inferred == null && settings.showProgramDetails && channel != null)
+         key(channel.key, program?.startMs) { rememberChannelAbout(channel, details) } else null
+     val name = channel?.let { petalixCleanChannelName(ViewingLabels.channel(it.name)).ifBlank { it.name } }.orEmpty()
+     val title = program?.title?.takeUnless { it == NO_GUIDE_TITLE }?.let { titleMarks(it).title }
++        ?.let { title ->
++            val label = when (inferred) {
++                com.nuvio.tv.livetv.model.ChannelNameSchedule.ESTIMATED_END ->
++                    androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.petalix_estimated_event_listing)
++                com.nuvio.tv.livetv.model.ChannelNameSchedule.KNOWN_END ->
++                    androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.petalix_matched_event_listing)
++                null -> null
++            }
++            if (label == null) title else "$title · $label"
++        }
+     BoxWithConstraints(modifier.fillMaxWidth().clipToBounds()) {
+         if (showLivePreview) {
+--- /dev/null
++++ b/app/src/main/res/values/petalix_event_guide_strings.xml
+@@ -0,0 +1,4 @@
++<resources>
++    <string name="petalix_estimated_event_listing">Estimated schedule</string>
++    <string name="petalix_matched_event_listing">From event schedule</string>
++</resources>
