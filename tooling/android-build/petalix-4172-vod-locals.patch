@@ -180,3 +180,36 @@
 +        assertEquals(listOf(vod), streams)
          assertSame(vod, StreamAutoPlaySelector.selectPanelPlayback(streams, true))
      }
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerAfrPreflight.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerAfrPreflight.kt
+@@ -20,8 +20,11 @@
+  * whatever remains of the total deadline after OkHttp.
+  */
+-internal const val AFR_PREFLIGHT_OKHTTP_TIMEOUT_MS = 15_000L
+-internal const val AFR_PREFLIGHT_NEXTLIB_TIMEOUT_MS = 10_000L
+-internal const val AFR_PREFLIGHT_FALLBACK_TIMEOUT_MS = 5_000L
+-internal const val AFR_PREFLIGHT_TOTAL_TIMEOUT_MS = 18_000L
++// A movie waits for this check before it starts, so it gets 6 seconds in all (it was 18, and a
++// source that never answered the check held the movie back that long). When the check runs out,
++// the movie starts anyway and the frame rate is matched from the playing video instead.
++internal const val AFR_PREFLIGHT_OKHTTP_TIMEOUT_MS = 4_000L
++internal const val AFR_PREFLIGHT_NEXTLIB_TIMEOUT_MS = 2_000L
++internal const val AFR_PREFLIGHT_FALLBACK_TIMEOUT_MS = 2_000L
++internal const val AFR_PREFLIGHT_TOTAL_TIMEOUT_MS = 6_000L
+ /** Minimum remaining time to attempt NextLib / extractor after OkHttp. */
+ internal const val AFR_PREFLIGHT_MIN_STAGE_MS = 2_000L
+--- a/app/src/test/java/com/nuvio/tv/ui/screens/player/AfrPreflightPolicyTest.kt
++++ b/app/src/test/java/com/nuvio/tv/ui/screens/player/AfrPreflightPolicyTest.kt
+@@ -28,8 +28,8 @@
+     @Test
+     fun `preflight budgets stay short and prefer OkHttp with remaining-time fallbacks`() {
+-        assertEquals(15_000L, AFR_PREFLIGHT_OKHTTP_TIMEOUT_MS)
+-        assertEquals(10_000L, AFR_PREFLIGHT_NEXTLIB_TIMEOUT_MS)
+-        assertEquals(5_000L, AFR_PREFLIGHT_FALLBACK_TIMEOUT_MS)
+-        assertEquals(18_000L, AFR_PREFLIGHT_TOTAL_TIMEOUT_MS)
++        assertEquals(4_000L, AFR_PREFLIGHT_OKHTTP_TIMEOUT_MS)
++        assertEquals(2_000L, AFR_PREFLIGHT_NEXTLIB_TIMEOUT_MS)
++        assertEquals(2_000L, AFR_PREFLIGHT_FALLBACK_TIMEOUT_MS)
++        assertEquals(6_000L, AFR_PREFLIGHT_TOTAL_TIMEOUT_MS)
+         assertEquals(2_000L, AFR_PREFLIGHT_MIN_STAGE_MS)
+         // User-facing await must not grow with cold-CDN retries; warmup is inside OkHttp.
