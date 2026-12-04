@@ -1,0 +1,168 @@
+--- a/app/src/main/java/com/nuvio/tv/MainActivity.kt
++++ b/app/src/main/java/com/nuvio/tv/MainActivity.kt
+@@ -437,12 +437,6 @@
+             finish()
+             return
+         }
+-        if (petalixBridge.shouldPromptForLocals && !intent.getBooleanExtra("skipLocalsOnce", false)) {
+-            startActivity(Intent(this, com.nuvio.tv.petalix.PetalixLocalsActivity::class.java)
+-                .putExtra("setup", true))
+-            finish()
+-            return
+-        }
+         lifecycleScope.launch { petalixBridge.observeProfiles() }
+         lifecycleScope.launch {
+             while (true) {
+--- a/app/src/main/java/com/nuvio/tv/petalix/PetalixLocalsActivity.kt
++++ b/app/src/main/java/com/nuvio/tv/petalix/PetalixLocalsActivity.kt
+@@ -1,6 +1,5 @@
+ package com.nuvio.tv.petalix
+
+-import android.content.Intent
+ import android.os.Bundle
+ import androidx.activity.ComponentActivity
+ import androidx.activity.compose.BackHandler
+@@ -26,7 +25,6 @@
+ import androidx.tv.material3.ExperimentalTvMaterial3Api
+ import androidx.tv.material3.Text
+ import coil3.compose.AsyncImage
+-import com.nuvio.tv.MainActivity
+ import com.nuvio.tv.ui.theme.NuvioTheme
+ import dagger.hilt.android.AndroidEntryPoint
+ import kotlinx.coroutines.CancellationException
+@@ -39,15 +37,10 @@
+
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+-        val setup = intent.getBooleanExtra("setup", false)
+         setContent {
+             NuvioTheme {
+-                LocalsSetup(manager, setup) { saved ->
++                LocalsSetup(manager) { saved ->
+                     if (saved) setResult(RESULT_OK)
+-                    if (setup) {
+-                        manager.dismissLocalsPrompt()
+-                        startActivity(Intent(this, MainActivity::class.java).putExtra("skipLocalsOnce", true))
+-                    }
+                     finish()
+                 }
+             }
+@@ -57,7 +50,7 @@
+
+ @OptIn(ExperimentalTvMaterial3Api::class)
+ @Composable
+-private fun LocalsSetup(manager: PetalixManagedCoordinator, setup: Boolean, onDone: (Boolean) -> Unit) {
++private fun LocalsSetup(manager: PetalixManagedCoordinator, onDone: (Boolean) -> Unit) {
+     var zip by rememberSaveable { mutableStateOf(manager.localsZip) }
+     var result by remember { mutableStateOf<PetalixLocalStations.Result?>(null) }
+     var matchedZip by remember { mutableStateOf<String?>(null) }
+@@ -195,7 +188,7 @@
+                 },
+                 enabled = !busy && matchedZip == zip && selected.isNotEmpty(),
+             ) { Text(if (saving) "Saving…" else "Use these channels") }
+-            Button(onClick = { onDone(false) }, enabled = !saving) { Text(if (setup) "Choose later" else "Back") }
++            Button(onClick = { onDone(false) }, enabled = !saving) { Text("Back") }
+             Text("Change this later in Settings → Live TV → Local channels.", color = colors.TextSecondary, fontSize = 12.sp)
+         }
+     }
+--- a/app/src/main/java/com/nuvio/tv/petalix/PetalixManagedCoordinator.kt
++++ b/app/src/main/java/com/nuvio/tv/petalix/PetalixManagedCoordinator.kt
+@@ -75,12 +75,7 @@
+             activated && !prefs.getBoolean("accessDenied", false) && expiry != null && expiry > System.currentTimeMillis(), expiry)
+     }
+
+-    val shouldPromptForLocals: Boolean get() = !prefs.getBoolean("localsPromptResolvedV2", false)
+     val localsZip: String get() = prefs.getString("localsZip", "").orEmpty()
+-
+-    fun dismissLocalsPrompt() {
+-        prefs.edit().putBoolean("localsPromptResolvedV2", true).apply()
+-    }
+
+     internal suspend fun lookupLocals(zip: String): PetalixLocalStations.Result {
+         val stations = PetalixLocalStations(context, http)
+@@ -97,7 +92,7 @@
+     suspend fun saveLocals(zip: String, keys: List<String>) {
+         require(keys.isNotEmpty()) { "Choose at least one local station." }
+         live.savePetalixLocalKeys(keys)
+-        check(prefs.edit().putBoolean("localsPromptResolvedV2", true).putString("localsZip", zip).commit())
++        check(prefs.edit().putString("localsZip", zip).commit())
+     }
+
+     suspend fun activate(pin: String) = mutex.withLock {
+--- a/app/src/main/java/com/nuvio/tv/livetv/ui/LiveTvViewModel.kt
++++ b/app/src/main/java/com/nuvio/tv/livetv/ui/LiveTvViewModel.kt
+@@ -283,6 +283,8 @@
+     private fun sameForLists(a: LiveUserState, b: LiveUserState): Boolean = sameForLiveTvLists(a, b)
+
+     // ------------------------------------------------------------ actions
++
++    internal suspend fun hasSelectedPetalixLocals(): Boolean = prefs.petalixLocalKeys().isNotEmpty()
+
+     fun selectGroup(id: String) {
+         session.currentGroupId.value = id
+--- a/app/src/main/java/com/nuvio/tv/livetv/ui/LiveTvGuideScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/livetv/ui/LiveTvGuideScreen.kt
+@@ -1083,6 +1083,15 @@
+     val setupLocals = androidx.activity.compose.rememberLauncherForActivityResult(
+         androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+     ) { result -> openSavedLocals = result.resultCode == android.app.Activity.RESULT_OK }
++    var promptedForLocals by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
++    suspend fun promptForLocals(explicit: Boolean = false) {
++        val loaded = viewModel.uiState.value
++        if (!loaded.guideReady || loaded.allVisibleChannels.isEmpty() ||
++            (!explicit && promptedForLocals) || viewModel.hasSelectedPetalixLocals()) return
++        if (!explicit && promptedForLocals) return
++        promptedForLocals = true
++        setupLocals.launch(android.content.Intent(guideContext, com.nuvio.tv.petalix.PetalixLocalsActivity::class.java))
++    }
+     LaunchedEffect(openSavedLocals, ui.groups) {
+         if (!openSavedLocals) return@LaunchedEffect
+         val group = ui.groups.firstOrNull { it.id == com.nuvio.tv.petalix.PETALIX_ZIP_LOCALS } ?: return@LaunchedEffect
+@@ -1108,9 +1117,8 @@
+                 else com.nuvio.tv.petalix.petalixNativeHomeGroup(homeCategory, loaded.groups)
+             val group = loaded.groups.firstOrNull { it.id == id }
+             if (group != null) pickGroup(group, false)
+-            else if (homeCategory == "My Locals") {
+-                setupLocals.launch(android.content.Intent(guideContext, com.nuvio.tv.petalix.PetalixLocalsActivity::class.java))
+-            } else focusGroups()
++            else focusGroups()
++            promptForLocals(explicit = homeCategory == "My Locals")
+         }
+         onHomeEntryHandled()
+     }
+@@ -1360,7 +1368,11 @@
+                             resetToNow()
+                             groupsOpen = false
+                             nameFocus = settings.browseByChannelName
+-                            scope.launch { delay(60); runCatching { gridFocus.requestFocus() } }
++                            scope.launch {
++                                promptForLocals(explicit = g.id == com.nuvio.tv.petalix.PETALIX_ZIP_LOCALS)
++                                delay(60)
++                                runCatching { gridFocus.requestFocus() }
++                            }
+                         }
+                     },
+                     onGroupMenu = { g -> if (!g.special) groupMenu = g },
+--- a/app/src/main/java/com/nuvio/tv/petalix/PetalixStreamSelection.kt
++++ b/app/src/main/java/com/nuvio/tv/petalix/PetalixStreamSelection.kt
+@@ -21,6 +21,10 @@
+     val mine = AddonStreams(OnDemandStreams.GROUP_NAME, null, links)
+     val other = (result as? NetworkResult.Success<List<AddonStreams>>)?.data.orEmpty()
+         .filterNot { it.addonName == OnDemandStreams.GROUP_NAME }
++        .mapNotNull { group ->
++            val streams = group.streams.filterNot { it.isPanelPengu }
++            if (streams.isEmpty()) null else group.copy(streams = streams)
++        }
+     val ordered = when (position) {
+         "FIRST" -> listOf(mine) + other
+         "AFTER_FIRST" -> other.take(1) + mine + other.drop(1)
+--- a/app/src/test/java/com/nuvio/tv/petalix/PetalixVodFirstFlowTest.kt
++++ b/app/src/test/java/com/nuvio/tv/petalix/PetalixVodFirstFlowTest.kt
+@@ -46,6 +46,6 @@
+         provider.value = listOf(vod) to "FIRST"
+         runCurrent()
+         val streams = (seen.last() as NetworkResult.Success<List<AddonStreams>>).data.flatMap { it.streams }
+-        assertEquals(listOf(vod, pengu), streams)
++        assertEquals(listOf(vod), streams)
+         assertSame(vod, StreamAutoPlaySelector.selectPanelPlayback(streams, true))
+     }
