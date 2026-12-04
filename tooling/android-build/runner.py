@@ -77,46 +77,30 @@ def job():return json.loads(os.environ['PANEL_JOB'])
 def run(args,**kw):return subprocess.run([str(v) for v in args],check=True,**kw)
 def claim():
     glass = glass_candidate()
-    owner_test = os.environ.get('PETALIX_4172_VOD_LOCALS_TEST') == 'true'
-    event = os.environ.get('GITHUB_EVENT_NAME')
-    owner_merge = owner_test and event == 'push' and os.environ.get('PETALIX_4172_OWNER_REQUEST') == 'true'
-    rebuild = os.environ.get('REBUILD_BUILD_ID', '').strip()
-    if owner_test and (
-        os.environ.get('GITHUB_REF') != 'refs/heads/main'
-        or (event != 'workflow_dispatch' and not owner_merge)
-        or rebuild != '2e6d3057-ba82-4240-a4b9-fbae25eda333'
-        or glass or os.environ.get('PETALIX_UI2_TEST') == 'true'
-    ):
-        raise RuntimeError('Request the VOD and locals owner test from main using the signed 4172 baseline.')
-    requested_job = None
     repair=pathlib.Path('tooling/android-build/repair-request.json')
-    if repair.exists() and not glass and not owner_test:
+    if repair.exists() and not glass:
         request=json.loads(repair.read_text())
         panel('repair',request)
+    rebuild=os.environ.get('REBUILD_BUILD_ID','').strip()
     if glass and (not rebuild or os.environ.get('PETALIX_UI2_TEST') == 'true'):
         raise RuntimeError('Choose a finished Petalix 13.2 build and the guide candidate option only.')
     if os.environ.get('PETALIX_UI2_TEST')=='true' and not rebuild:
         raise RuntimeError('Petalix 2 UI can only use an explicitly authorized manual panel rebuild ID')
     if rebuild:
-        if (event != 'workflow_dispatch' and not owner_merge) or not re.fullmatch(r'[a-f0-9-]{36}',rebuild):raise RuntimeError('Choose a valid finished panel build for a manual rebuild.')
-        if glass or owner_test:
+        if os.environ.get('GITHUB_EVENT_NAME')!='workflow_dispatch' or not re.fullmatch(r'[a-f0-9-]{36}',rebuild):raise RuntimeError('Choose a valid finished panel build for a manual rebuild.')
+        if glass:
             request = str(uuid.uuid5(uuid.NAMESPACE_URL, REPOSITORY + '/actions/runs/' + os.environ['GITHUB_RUN_ID']))
-            result = panel('repair', {'requestId': request, 'buildId': rebuild, 'recipeRevision': GLASS_PANEL_BASE_RECIPE})
-            if owner_test:
-                requested_job = (result.get('build') or {}).get('id') or result.get('id') or request
+            panel('repair', {'requestId': request, 'buildId': rebuild, 'recipeRevision': GLASS_PANEL_BASE_RECIPE})
         else:
             panel('rebuild',{'id':rebuild,**({'ui2Test':True} if os.environ.get('PETALIX_UI2_TEST')=='true' else {})})
     value=panel('claim',{})['job']
-    scoped_sha = value.get('guide4172WorkflowSha') if value else None
-    if scoped_sha and scoped_sha != os.environ.get('GITHUB_WORKFLOW_SHA'):
+    baseline_4172 = bool(value and value.get('guide4172WorkflowSha'))
+    if baseline_4172 and value['guide4172WorkflowSha'] != os.environ.get('GITHUB_WORKFLOW_SHA'):
         raise RuntimeError('This workflow did not own the requested 4172 build.')
-    if owner_test and (not value or value['id'] != requested_job):
-        raise RuntimeError('The panel did not return the requested owner test job.')
-    baseline_4172 = bool(scoped_sha or owner_test)
-    if owner_test and value['versionCode'] <= 1795927903:
-        raise RuntimeError('The owner test needs a higher version than the signed 4172 baseline.')
     if glass or baseline_4172:
         verify_glass_job(value, baseline_4172=baseline_4172)
+    if baseline_4172 and value['versionCode'] <= 1795927903:
+        raise RuntimeError('The owner test needs a higher version than the signed 4172 baseline.')
     if os.environ.get('PETALIX_UI2_TEST')=='true' and not value:
         raise RuntimeError('The Petalix Control server did not authorize a rebuild job; no APK was signed.')
     if os.environ.get('PETALIX_UI2_TEST')=='true' and value.get('recipeRevision')!='petalix2-fullscreen-test-v1':
@@ -342,7 +326,7 @@ def sign_and_release():
                 meta.update(
                     upstreamTag='1.2.0-beta.2.1 · 4172 baseline',
                     petalixRecipeCommit='6ca38d5705078a7f71602ba1af22900c6dad4d1a',
-                    notes='Customer-signed Petalix build using the working 4172 guide source. '
+                    notes='Signed Petalix 4172 owner test with ZIP-on-category and panel VOD fallback. '
                           'Includes the customer package and panel update integration. '
                           'Stage for owner review and verify installation and playback on a TV before rollout.',
                 )

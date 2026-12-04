@@ -96,9 +96,7 @@ def prepare_native_panel(item,brand,work,cache):
         guide = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(guide)
         guide.prepare(work, panel=True)
-        if os.environ.get('PETALIX_4172_VOD_LOCALS_TEST') == 'true':
-            if os.environ.get('PETALIX_GLASS_BASELINE_4172') != 'true':
-                raise RuntimeError('The VOD and locals test requires the panel-authorized 4172 baseline.')
+        if os.environ.get('PETALIX_GLASS_BASELINE_4172') == 'true':
             patch = pathlib.Path(__file__).with_name('petalix-4172-vod-locals.patch').resolve()
             run(['git', '-C', work, 'apply', '--check', patch])
             run(['git', '-C', work, 'apply', patch])
