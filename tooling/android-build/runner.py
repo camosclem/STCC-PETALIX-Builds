@@ -20,6 +20,10 @@ def glass_candidate():
     return os.environ.get('PETALIX_GLASS_CANDIDATE') == 'true'
 
 
+def owner_7465_guide():
+    return os.environ.get('PETALIX_OWNER_7465_GUIDE') == 'true'
+
+
 def glass_baseline_4172():
     return os.environ.get('PETALIX_GLASS_BASELINE_4172') == 'true'
 
@@ -295,7 +299,7 @@ def sign_and_release():
                             raise RuntimeError('Navigation and focus repair missing: '+marker.decode())
                     if glass:
                         markers = (b'petalix-guide-logo', b'petalix-guide-art')
-                        if not glass_baseline_4172():
+                        if not glass_baseline_4172() and not owner_7465_guide():
                             if b'Browse Live TV' in verified_dex:
                                 raise RuntimeError('The Home Live TV category shelf is still present')
                             markers += (b'petalix_better_posters_v1', b'Live TV Guide')
@@ -329,6 +333,15 @@ def sign_and_release():
                     notes='Signed Petalix 4172 owner test with ZIP-on-category and panel VOD fallback. '
                           'Includes the customer package and panel update integration. '
                           'Stage for owner review and verify installation and playback on a TV before rollout.',
+                )
+            if owner_7465_guide() and brand == 'petalix':
+                meta.update(
+                    upstreamTag='1.2.0-beta.2.1 · 7465 guide',
+                    upstreamCommit=item['source']['sha'],
+                    petalixRecipeCommit='49d64dd856678e0f86e22bccb29bd57b441fb26f',
+                    notes='Customer-signed Petalix candidate using the source of Owner Test 1795457465. '
+                          'Includes the customer package and panel update integration. '
+                          'Verify activation, playback, and delivery of a subsequent update on a TV before customer use.',
                 )
             (out/(brand+'-release.json')).write_text(json.dumps(meta,indent=2)+'\n')
     if glass:
