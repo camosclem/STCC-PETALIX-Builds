@@ -80,6 +80,30 @@ def prepare_home_baseline(item,brand,work,cache):
         from splash_screen_patch import apply as apply_startup_splash
         apply_startup_splash(work,brand)
     return version
+def apply_shield_user_agent(work):
+    """Fill the managed playlist's blank user agent on NVIDIA Shield devices."""
+    coordinator = work / 'app/src/main/java/com/nuvio/tv/petalix/PetalixManagedCoordinator.kt'
+    text = coordinator.read_text()
+    before = '''            changed = !same
+            val assigned = if (same) old!! else PlaylistSource(
+                id = "petalix-managed", name = "Petalix", url = "",
+                xtreamServer = server, xtreamUsername = username, xtreamPassword = password,
+                importLive = true, importVod = true, streamFormat = "auto"
+            )'''
+    after = '''            val shield = Build.MANUFACTURER.equals("NVIDIA", ignoreCase = true) &&
+                Build.MODEL.startsWith("SHIELD", ignoreCase = true)
+            val savedUserAgent = old?.userAgent.orEmpty()
+            val userAgent = if (shield && savedUserAgent.isBlank()) "shield" else savedUserAgent
+            changed = !same || savedUserAgent != userAgent
+            val assigned = if (same) old!!.copy(userAgent = userAgent) else PlaylistSource(
+                id = "petalix-managed", name = "Petalix", url = "", userAgent = userAgent,
+                xtreamServer = server, xtreamUsername = username, xtreamPassword = password,
+                importLive = true, importVod = true, streamFormat = "auto"
+            )'''
+    if text.count(before) != 1:
+        raise RuntimeError('Managed playlist user agent binding needs review')
+    coordinator.write_text(text.replace(before, after, 1))
+
 def prepare_native_panel(item,brand,work,cache):
     tag, revision = NATIVE_PANEL_RECIPES[item['recipeRevision']]
     if brand != 'petalix' or item['source']['sha'] != revision:
@@ -103,6 +127,7 @@ def prepare_native_panel(item,brand,work,cache):
                 run(['git', '-C', work, 'apply', patch])
     else:
         module.prepare(work,item['versionCode'],production=True)
+    apply_shield_user_agent(work)
     (work/'local.properties').write_text('sdk.dir='+os.environ.get('ANDROID_HOME',os.environ.get('ANDROID_SDK_ROOT',''))+'\n')
     (work/'gradlew').chmod(0o755)
     return '1.1.0-petalix.panel'+str(item['versionCode'])
